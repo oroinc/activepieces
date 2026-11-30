@@ -9,6 +9,7 @@ import { jwtDecode } from 'jwt-decode';
 
 import { authenticationApi } from '@/api/authentication-api';
 import { queryClient } from '@/app/query-client';
+import { basePath } from '@/lib/base-path';
 
 import { ApStorage } from './ap-browser-storage';
 import { telemetryUtils } from './telemetry-utils';
@@ -110,7 +111,7 @@ export const authenticationSession = {
     });
     ApStorage.getInstance().setItem(tokenKey, result.token);
     saveProjectIdOrClear(result.projectId);
-    window.location.href = '/';
+    window.location.href = basePath;
   },
   switchToProject(projectId: string) {
     if (authenticationSession.getProjectId() === projectId) {
@@ -136,7 +137,7 @@ export const authenticationSession = {
     if (hadSession) {
       telemetryUtils.resetIdentity();
     }
-    window.location.href = '/sign-in';
+    window.location.href = `${basePath}sign-in`;
   },
 };
 
