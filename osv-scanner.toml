@@ -1,0 +1,11 @@
+# Review decisions for the dependency scan of the Oro Activepieces image.
+# scripts/scan-image.oro.sh uses this file for both lockfiles in the image.
+#
+# Add one entry for each finding that Security reviewed:
+#
+# [[IgnoredVulns]]
+# id = "GHSA-xxxx-xxxx-xxxx"
+# ignoreUntil = 2027-06-30
+# reason = "Why the finding does not apply, or when it gets a fix."
+#
+# After ignoreUntil, the entry stops working and the finding counts as new again.
