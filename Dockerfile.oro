@@ -118,7 +118,13 @@ COPY --link . .
 
 RUN --mount=type=cache,target=/root/.bun/install/cache <<EOR
     set -ex
-    NODE_OPTIONS=--max-old-space-size=4096 npx turbo run build --filter=web --filter=@activepieces/engine --filter=api --filter=worker
+    # Vite bundles the web libraries, and esbuild bundles the engine libraries, so no installed
+    # node_modules lists them. The web source maps and the engine metafile name the bundled
+    # packages: the dependency scan reads the CycloneDX files made from them.
+    # --env-mode=loose passes AP_BUILD_SOURCEMAP to the Vite build.
+    AP_BUILD_SOURCEMAP=true NODE_OPTIONS=--max-old-space-size=4096 npx turbo run build --env-mode=loose --filter=web --filter=@activepieces/engine --filter=api --filter=worker
+    node scripts/sbom.oro.js sourcemaps dist/packages/web /tmp/sbom/web.cdx.json
+    node scripts/sbom.oro.js esbuild-metafile dist/packages/engine/main.js.meta.json packages/server/engine /tmp/sbom/engine.cdx.json
     # Source maps are not shipped, so the source is never served from the image.
     find dist/packages/web -name '*.map' -delete
     node -e "\
@@ -126,10 +132,6 @@ RUN --mount=type=cache,target=/root/.bun/install/cache <<EOR
       const names = getMigrations().map(M => new M().name);\
       process.stdout.write(JSON.stringify(names));\
     " > packages/server/api/dist/src/migration-manifest.json
-    # The image bun.lock below does not list the libraries that Vite bundles into
-    # dist/packages/web. Make a second lockfile for them for the dependency scan.
-    node scripts/web-lockfile.oro.js . /tmp/web-lockfile
-    (cd /tmp/web-lockfile && bun install --lockfile-only --no-progress)
     # Remove workspaces not needed at runtime. The web build is already in dist/packages/web.
     rm -rf packages/pieces/core packages/pieces/custom \
         packages/web packages/cli packages/tests-e2e packages/ee
@@ -157,10 +159,13 @@ WORKDIR /var/lib/activepieces
 COPY --link bunfig.toml ./
 COPY --link --from=builder /var/lib/activepieces/package.json /var/lib/activepieces/bun.lock ./
 COPY --link --from=builder /var/lib/activepieces/packages ./packages
+COPY --link scripts/sbom.oro.js /tmp/sbom.oro.js
 
 RUN --mount=type=cache,target=/root/.bun/install/cache <<EOR
     set -ex
     bun install --production --frozen-lockfile --no-progress
+    # The dependency scan reads the installed packages, not bun.lock: bun.lock also lists dev-only packages.
+    node /tmp/sbom.oro.js node-modules . /tmp/sbom/server.cdx.json
 EOR
 
 ### STAGE 6: Runtime ###
@@ -194,8 +199,10 @@ COPY --link --from=prod-deps /var/lib/activepieces/node_modules ./node_modules
 COPY --link --from=prod-deps /var/lib/activepieces/packages ./packages
 COPY --link --from=builder /var/lib/activepieces/dist/packages/engine ./dist/packages/engine
 COPY --link --from=builder /var/lib/activepieces/dist/packages/web ./dist/packages/web
-# Scan input for the browser code. The server does not serve this path.
-COPY --link --from=builder /tmp/web-lockfile/bun.lock ./sbom/web/bun.lock
+# Input of the dependency scan: the installed packages, and the packages bundled into the web and
+# the engine. The server does not serve this path.
+COPY --link --from=prod-deps /tmp/sbom/server.cdx.json ./sbom/server.cdx.json
+COPY --link --from=builder /tmp/sbom/web.cdx.json /tmp/sbom/engine.cdx.json ./sbom/
 
 RUN <<EOR
     set -ex
