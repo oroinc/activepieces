@@ -47,22 +47,24 @@ pipeline {
                     }
                 }
                 // Only the build tag is pushed here. The other tags move in "Publish", after the scan.
+                // The outputs go to builds/, which .dockerignore keeps out of the Docker build context.
                 sh label: 'build and push the build tag', script: '''
                     printenv | sort
+                    rm -rf builds && mkdir builds
                     if command -v jq >/dev/null 2>&1; then JQ=jq; else JQ="docker run --rm -i $JQ_IMAGE"; fi
                     docker buildx bake -f docker-bake.hcl --print
                     docker buildx bake -f docker-bake.hcl --print \
                         | $JQ -r --arg build "$ORO_AP_IMAGE:$ORO_AP_IMAGE_TAG" '.target.runtime.tags[] | select(. != $build)' \
-                        > release-tags.txt
+                        > builds/release-tags.txt
                     docker buildx bake -f docker-bake.hcl --progress=plain --push \
                         --set "runtime.tags=$ORO_AP_IMAGE:$ORO_AP_IMAGE_TAG" \
-                        --metadata-file build-metadata.json
-                    $JQ -r '.runtime["containerimage.digest"]' < build-metadata.json > image-digest.txt
+                        --metadata-file builds/build-metadata.json
+                    $JQ -r '.runtime["containerimage.digest"]' < builds/build-metadata.json > builds/image-digest.txt
                 '''
                 script {
-                    env.ORO_AP_IMAGE_DIGEST = readFile('image-digest.txt').trim()
+                    env.ORO_AP_IMAGE_DIGEST = readFile('builds/image-digest.txt').trim()
                     if (!(env.ORO_AP_IMAGE_DIGEST ==~ /sha256:[0-9a-f]{64}/)) {
-                        error("No image digest in build-metadata.json: '${env.ORO_AP_IMAGE_DIGEST}'")
+                        error("No image digest in builds/build-metadata.json: '${env.ORO_AP_IMAGE_DIGEST}'")
                     }
                 }
             }
@@ -72,9 +74,9 @@ pipeline {
             steps {
                 script {
                     def status = sh(label: 'scan the image dependencies', returnStatus: true, script: '''
-                        scripts/scan-image.oro.sh "$ORO_AP_IMAGE@$ORO_AP_IMAGE_DIGEST" scan osv-scanner.toml
+                        scripts/scan-image.oro.sh "$ORO_AP_IMAGE@$ORO_AP_IMAGE_DIGEST" builds/scan osv-scanner.toml
                     ''')
-                    archiveArtifacts artifacts: 'scan/**', allowEmptyArchive: true
+                    archiveArtifacts artifacts: 'builds/scan/**', allowEmptyArchive: true
                     if (status != 0) {
                         def message = status == 1
                             ? 'The dependency scan found vulnerabilities that osv-scanner.toml does not cover'
@@ -97,7 +99,7 @@ pipeline {
                     while read -r tag; do
                         [ -n "$tag" ] || continue
                         docker buildx imagetools create --tag "$tag" "$ORO_AP_IMAGE@$ORO_AP_IMAGE_DIGEST"
-                    done < release-tags.txt
+                    done < builds/release-tags.txt
                 '''
             }
         }
