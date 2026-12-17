@@ -2,8 +2,8 @@
 set -euo pipefail
 
 OSV_SCANNER_IMAGE='ghcr.io/google/osv-scanner:v2.7.1@sha256:a70ffffc2bfd33482953e5d6b64c6fcdb30239717a07b0f0d3ab2859ce3e4cde'
-IMAGE_LOCKFILE=/var/lib/activepieces/bun.lock
-WEB_LOCKFILE=/var/lib/activepieces/sbom/web/bun.lock
+SBOM_DIR=/var/lib/activepieces/sbom
+SBOM_FILES=(server.cdx.json web.cdx.json engine.cdx.json)
 USAGE='usage: scan-image.oro.sh <image> <output-dir> [config]'
 
 image=${1:?$USAGE}
@@ -22,20 +22,22 @@ scanner_cid=''
 trap 'docker rm -f $image_cid $scanner_cid >/dev/null 2>&1 || true' EXIT
 
 rm -rf "$out"
-mkdir -p "$out/image" "$out/web"
+mkdir -p "$out/sbom"
 cp "$config" "$out/osv-scanner.toml"
 
 image_cid=$(docker create --platform linux/amd64 "$image") || fail "cannot create a container from $image"
-docker cp "$image_cid:$IMAGE_LOCKFILE" "$out/image/bun.lock" || fail "no $IMAGE_LOCKFILE in $image"
-docker cp "$image_cid:$WEB_LOCKFILE" "$out/web/bun.lock" || fail "no $WEB_LOCKFILE in $image"
+inputs=()
+for file in "${SBOM_FILES[@]}"; do
+    docker cp "$image_cid:$SBOM_DIR/$file" "$out/sbom/$file" || fail "no $SBOM_DIR/$file in $image"
+    inputs+=(-L "/scan/sbom/$file")
+done
 
 scan() {
     local output=$1
     shift
     scanner_cid=$(docker create "$OSV_SCANNER_IMAGE" scan source \
         --config /scan/osv-scanner.toml \
-        -L /scan/image/bun.lock \
-        -L /scan/web/bun.lock \
+        "${inputs[@]}" \
         "$@") || fail "cannot create the OSV-Scanner container"
     docker cp "$out/." "$scanner_cid:/scan" || fail "cannot copy the scan input to the OSV-Scanner container"
     local status=0
