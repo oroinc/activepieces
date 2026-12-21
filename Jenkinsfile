@@ -46,8 +46,16 @@ pipeline {
                 sh label: 'build and push docker image', script: '''
                     printenv | sort
                     docker buildx bake -f docker-bake.hcl --print
-                    docker buildx bake -f docker-bake.hcl --progress=plain --push
+                    docker buildx bake -f docker-bake.hcl --progress=plain --push || {
+                        docker buildx bake -f docker-bake.hcl --progress=plain scan_results
+                        exit 1
+                    }
                 '''
+                script {
+                    if (readFile('builds/scan/exit-code').trim() == '1') {
+                        unstable('The dependency scan found vulnerabilities that osv-scanner.toml does not cover')
+                    }
+                }
             }
         }
     }

@@ -37,6 +37,10 @@ target "runtime" {
   dockerfile = "Dockerfile.oro"
   tags       = [for t in distinct(concat([ORO_AP_IMAGE_TAG], extra_tags)) : "${ORO_AP_IMAGE}:${t}"]
   labels     = labelList()
+  args = {
+    BUILD_TIMESTAMP       = "${BUILD_TIMESTAMP}"
+    SCAN_FAIL_ON_FINDINGS = TAG_NAME != null && length(regexall("-patched$", "${TAG_NAME}")) > 0 ? "true" : "false"
+  }
   // platforms = ["linux/amd64", "linux/arm64"]
 }
 

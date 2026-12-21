@@ -178,18 +178,33 @@ COPY --link osv-scanner.toml ./
 COPY --link --from=prod-deps /tmp/sbom/server.cdx.json ./sbom/
 COPY --link --from=builder /tmp/sbom/web.cdx.json /tmp/sbom/engine.cdx.json ./sbom/
 
-# Exit code 1 means findings: the scan only reports them. Other codes are errors and fail the build.
+# OSV-Scanner exit code: 0 no findings, 1 findings, other codes errors. exit-code keeps 0 or 1 for scan_check and Jenkins.
 RUN <<EOR
-    set -ex
-    /osv-scanner scan source --config osv-scanner.toml -L sbom/server.cdx.json -L sbom/web.cdx.json -L sbom/engine.cdx.json --format json --output-file osv.json || [ $? -eq 1 ]
-    /osv-scanner scan source --config osv-scanner.toml -L sbom/server.cdx.json -L sbom/web.cdx.json -L sbom/engine.cdx.json --format table --output-file osv.txt || [ $? -eq 1 ]
+    set -x
+    status=0
+    /osv-scanner scan source --config osv-scanner.toml -L sbom/server.cdx.json -L sbom/web.cdx.json -L sbom/engine.cdx.json --format json --output-file osv.json || status=$?
+    echo $status > exit-code
+    /osv-scanner scan source --config osv-scanner.toml -L sbom/server.cdx.json -L sbom/web.cdx.json -L sbom/engine.cdx.json --format table --output-file osv.txt || true
+    [ "$status" -le 1 ]
 EOR
 
 ### STAGE 7: Scan results ###
 FROM scratch AS scan_results
 COPY --link --from=scan /scan/ /
 
-### STAGE 8: Runtime ###
+### STAGE 8: Scan check ###
+FROM scan AS scan_check
+# "true" for the *-patched tags: findings that osv-scanner.toml does not cover stop the image build.
+ARG SCAN_FAIL_ON_FINDINGS=false
+RUN <<EOR
+    set -x
+    [ "$(cat exit-code)" -eq 0 ] && exit 0
+    [ "$SCAN_FAIL_ON_FINDINGS" != true ] && exit 0
+    cat osv.txt
+    exit 1
+EOR
+
+### STAGE 9: Runtime ###
 FROM base AS runtime
 ARG ORG_BASE_IMAGE
 ARG ORG_IMAGE_TAG
@@ -230,6 +245,9 @@ RUN <<EOR
     mkdir -p dist/packages/engine cache
     chown -R activepieces:activepieces cache dist/packages/engine
 EOR
+
+# The runtime image waits for scan_check: without a passed check, it is not exported or pushed.
+RUN --mount=type=bind,from=scan_check,source=/scan/exit-code,target=/tmp/scan-exit-code true
 
 USER activepieces
 EXPOSE 4200

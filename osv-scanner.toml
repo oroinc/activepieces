@@ -5,7 +5,8 @@
 #
 # [[IgnoredVulns]]
 # id = "GHSA-xxxx-xxxx-xxxx"
-# ignoreUntil = 2027-06-30
+# effectiveUntil = 2027-06-30
 # reason = "Why the finding does not apply, or when it gets a fix."
 #
-# After ignoreUntil, the entry stops working and the finding counts as new again.
+# Write the date without quotes: a quoted date makes OSV-Scanner fail.
+# On the effectiveUntil date, the entry stops working and the finding counts as new again.
