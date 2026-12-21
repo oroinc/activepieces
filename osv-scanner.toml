@@ -1,5 +1,5 @@
 # Review decisions for the dependency scan of the Oro Activepieces image.
-# scripts/scan-image.oro.sh uses this file for the three CycloneDX files in the image (sbom/*.cdx.json).
+# The scan stage of Dockerfile.oro uses this file for the three CycloneDX files (sbom/*.cdx.json).
 #
 # Add one entry for each finding that Security reviewed:
 #

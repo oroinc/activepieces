@@ -29,7 +29,7 @@ function "labelList" {
 }
 
 group "default" {
-  targets = ["runtime"]
+  targets = ["runtime", "scan_results"]
 }
 
 target "runtime" {
@@ -38,4 +38,13 @@ target "runtime" {
   tags       = [for t in distinct(concat([ORO_AP_IMAGE_TAG], extra_tags)) : "${ORO_AP_IMAGE}:${t}"]
   labels     = labelList()
   // platforms = ["linux/amd64", "linux/arm64"]
+}
+
+target "scan_results" {
+  target     = "scan_results"
+  dockerfile = "Dockerfile.oro"
+  output     = ["type=local,dest=./builds/scan"]
+  args = {
+    BUILD_TIMESTAMP = "${BUILD_TIMESTAMP}"
+  }
 }

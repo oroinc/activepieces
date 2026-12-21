@@ -168,7 +168,28 @@ RUN --mount=type=cache,target=/root/.bun/install/cache <<EOR
     node /tmp/sbom.oro.js node-modules . /tmp/sbom/server.cdx.json
 EOR
 
-### STAGE 6: Runtime ###
+### STAGE 6: Dependency scan ###
+FROM ghcr.io/google/osv-scanner:v2.7.1@sha256:a70ffffc2bfd33482953e5d6b64c6fcdb30239717a07b0f0d3ab2859ce3e4cde AS scan
+# A new BUILD_TIMESTAMP reruns the scan, so every build checks against the current OSV database.
+ARG BUILD_TIMESTAMP
+WORKDIR /scan
+
+COPY --link osv-scanner.toml ./
+COPY --link --from=prod-deps /tmp/sbom/server.cdx.json ./sbom/
+COPY --link --from=builder /tmp/sbom/web.cdx.json /tmp/sbom/engine.cdx.json ./sbom/
+
+# Exit code 1 means findings: the scan only reports them. Other codes are errors and fail the build.
+RUN <<EOR
+    set -ex
+    /osv-scanner scan source --config osv-scanner.toml -L sbom/server.cdx.json -L sbom/web.cdx.json -L sbom/engine.cdx.json --format json --output-file osv.json || [ $? -eq 1 ]
+    /osv-scanner scan source --config osv-scanner.toml -L sbom/server.cdx.json -L sbom/web.cdx.json -L sbom/engine.cdx.json --format table --output-file osv.txt || [ $? -eq 1 ]
+EOR
+
+### STAGE 7: Scan results ###
+FROM scratch AS scan_results
+COPY --link --from=scan /scan/ /
+
+### STAGE 8: Runtime ###
 FROM base AS runtime
 ARG ORG_BASE_IMAGE
 ARG ORG_IMAGE_TAG
@@ -199,8 +220,8 @@ COPY --link --from=prod-deps /var/lib/activepieces/node_modules ./node_modules
 COPY --link --from=prod-deps /var/lib/activepieces/packages ./packages
 COPY --link --from=builder /var/lib/activepieces/dist/packages/engine ./dist/packages/engine
 COPY --link --from=builder /var/lib/activepieces/dist/packages/web ./dist/packages/web
-# Input of the dependency scan: the installed packages, and the packages bundled into the web and
-# the engine. The server does not serve this path.
+# SBOMs of the installed packages and of the packages bundled into the web and the engine.
+# The server does not serve this path.
 COPY --link --from=prod-deps /tmp/sbom/server.cdx.json ./sbom/server.cdx.json
 COPY --link --from=builder /tmp/sbom/web.cdx.json /tmp/sbom/engine.cdx.json ./sbom/
 
