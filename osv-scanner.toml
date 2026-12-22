@@ -1,0 +1,12 @@
+# Review decisions for the dependency scan of the Oro Activepieces image.
+# The scan stage of Dockerfile.oro uses this file for the three CycloneDX files (sbom/*.cdx.json).
+#
+# Add one entry for each finding that Security reviewed:
+#
+# [[IgnoredVulns]]
+# id = "GHSA-xxxx-xxxx-xxxx"
+# effectiveUntil = 2027-06-30
+# reason = "Why the finding does not apply, or when it gets a fix."
+#
+# Write the date without quotes: a quoted date makes OSV-Scanner fail.
+# On the effectiveUntil date, the entry stops working and the finding counts as new again.

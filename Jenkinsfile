@@ -19,6 +19,7 @@ pipeline {
     stages {      
         stage('Build') {
             steps {
+                sh label: 'remove the previous scan results', script: 'rm -rf builds/scan'
                 script {
                     env.ORO_AP_IMAGE_TAG = env.BUILD_TAG
                         .toLowerCase()
@@ -45,14 +46,23 @@ pipeline {
                 sh label: 'build and push docker image', script: '''
                     printenv | sort
                     docker buildx bake -f docker-bake.hcl --print
-                    docker buildx bake -f docker-bake.hcl --progress=plain --push
+                    docker buildx bake -f docker-bake.hcl --progress=plain --push || {
+                        docker buildx bake -f docker-bake.hcl --progress=plain scan_results
+                        exit 1
+                    }
                 '''
+                script {
+                    if (readFile('builds/scan/exit-code').trim() == '1') {
+                        unstable('The dependency scan found vulnerabilities that osv-scanner.toml does not cover')
+                    }
+                }
             }
         }
     }
 
     post {
         always {
+            archiveArtifacts artifacts: 'builds/scan/**', allowEmptyArchive: true
             sh label: 'docker logout ocir.eu-frankfurt-1.oci.oraclecloud.com', script: '''
                 docker logout ocir.eu-frankfurt-1.oci.oraclecloud.com || true
             '''

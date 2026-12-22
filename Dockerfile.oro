@@ -118,7 +118,13 @@ COPY --link . .
 
 RUN --mount=type=cache,target=/root/.bun/install/cache <<EOR
     set -ex
-    NODE_OPTIONS=--max-old-space-size=4096 npx turbo run build --filter=web --filter=@activepieces/engine --filter=api --filter=worker
+    # Vite bundles the web libraries, and esbuild bundles the engine libraries, so no installed
+    # node_modules lists them. The web source maps and the engine metafile name the bundled
+    # packages: the dependency scan reads the CycloneDX files made from them.
+    # --env-mode=loose passes AP_BUILD_SOURCEMAP to the Vite build.
+    AP_BUILD_SOURCEMAP=true NODE_OPTIONS=--max-old-space-size=4096 npx turbo run build --env-mode=loose --filter=web --filter=@activepieces/engine --filter=api --filter=worker
+    node scripts/sbom.oro.js sourcemaps dist/packages/web /tmp/sbom/web.cdx.json
+    node scripts/sbom.oro.js esbuild-metafile dist/packages/engine/main.js.meta.json packages/server/engine /tmp/sbom/engine.cdx.json
     # Source maps are not shipped, so the source is never served from the image.
     find dist/packages/web -name '*.map' -delete
     node -e "\
@@ -153,13 +159,52 @@ WORKDIR /var/lib/activepieces
 COPY --link bunfig.toml ./
 COPY --link --from=builder /var/lib/activepieces/package.json /var/lib/activepieces/bun.lock ./
 COPY --link --from=builder /var/lib/activepieces/packages ./packages
+COPY --link scripts/sbom.oro.js /tmp/sbom.oro.js
 
 RUN --mount=type=cache,target=/root/.bun/install/cache <<EOR
     set -ex
     bun install --production --frozen-lockfile --no-progress
+    # The dependency scan reads the installed packages, not bun.lock: bun.lock also lists dev-only packages.
+    node /tmp/sbom.oro.js node-modules . /tmp/sbom/server.cdx.json
 EOR
 
-### STAGE 6: Runtime ###
+### STAGE 6: Dependency scan ###
+FROM ghcr.io/google/osv-scanner:v2.7.1@sha256:a70ffffc2bfd33482953e5d6b64c6fcdb30239717a07b0f0d3ab2859ce3e4cde AS scan
+# A new BUILD_TIMESTAMP reruns the scan, so every build checks against the current OSV database.
+ARG BUILD_TIMESTAMP
+WORKDIR /scan
+
+COPY --link osv-scanner.toml ./
+COPY --link --from=prod-deps /tmp/sbom/server.cdx.json ./sbom/
+COPY --link --from=builder /tmp/sbom/web.cdx.json /tmp/sbom/engine.cdx.json ./sbom/
+
+# OSV-Scanner exit code: 0 no findings, 1 findings, other codes errors. exit-code keeps 0 or 1 for scan_check and Jenkins.
+RUN <<EOR
+    set -x
+    status=0
+    /osv-scanner scan source --config osv-scanner.toml -L sbom/server.cdx.json -L sbom/web.cdx.json -L sbom/engine.cdx.json --format json --output-file osv.json || status=$?
+    echo $status > exit-code
+    /osv-scanner scan source --config osv-scanner.toml -L sbom/server.cdx.json -L sbom/web.cdx.json -L sbom/engine.cdx.json --format table --output-file osv.txt || true
+    [ "$status" -le 1 ]
+EOR
+
+### STAGE 7: Scan results ###
+FROM scratch AS scan_results
+COPY --link --from=scan /scan/ /
+
+### STAGE 8: Scan check ###
+FROM scan AS scan_check
+# "true" for the *-patched tags: findings that osv-scanner.toml does not cover stop the image build.
+ARG SCAN_FAIL_ON_FINDINGS=false
+RUN <<EOR
+    set -x
+    [ "$(cat exit-code)" -eq 0 ] && exit 0
+    [ "$SCAN_FAIL_ON_FINDINGS" != true ] && exit 0
+    cat osv.txt
+    exit 1
+EOR
+
+### STAGE 9: Runtime ###
 FROM base AS runtime
 ARG ORG_BASE_IMAGE
 ARG ORG_IMAGE_TAG
@@ -190,12 +235,19 @@ COPY --link --from=prod-deps /var/lib/activepieces/node_modules ./node_modules
 COPY --link --from=prod-deps /var/lib/activepieces/packages ./packages
 COPY --link --from=builder /var/lib/activepieces/dist/packages/engine ./dist/packages/engine
 COPY --link --from=builder /var/lib/activepieces/dist/packages/web ./dist/packages/web
+# SBOMs of the installed packages and of the packages bundled into the web and the engine.
+# The server does not serve this path.
+COPY --link --from=prod-deps /tmp/sbom/server.cdx.json ./sbom/server.cdx.json
+COPY --link --from=builder /tmp/sbom/web.cdx.json /tmp/sbom/engine.cdx.json ./sbom/
 
 RUN <<EOR
     set -ex
     mkdir -p dist/packages/engine cache
     chown -R activepieces:activepieces cache dist/packages/engine
 EOR
+
+# The runtime image waits for scan_check: without a passed check, it is not exported or pushed.
+RUN --mount=type=bind,from=scan_check,source=/scan/exit-code,target=/tmp/scan-exit-code true
 
 USER activepieces
 EXPOSE 4200
